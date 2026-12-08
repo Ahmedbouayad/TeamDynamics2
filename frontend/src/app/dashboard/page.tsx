@@ -136,7 +136,7 @@ export default function DashboardPage() {
         isAdmin={isAdmin}
         onSignOut={() => {
           logout();
-          window.location.assign("/login");
+          router.replace("/login");
         }}
       />
 

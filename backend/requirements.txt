@@ -9,11 +9,14 @@ httpx==0.28.1
 PyPDF2==3.0.1
 python-docx==1.1.2
 openpyxl==3.1.5
-python-multipart==0.0.20
-python-jose[cryptography]==3.3.0
+python-multipart==0.0.22
+python-jose[cryptography]==3.4.0
+# Transitive, but 2.9.0 has a critical public-key verification bypass.
+PyJWT==2.14.0
 bcrypt==4.2.1
 gunicorn==23.0.0
-redis[hiredis]==5.3.0
+# redis 6 no longer caps PyJWT below 3, which lets us ship the fixed release.
+redis[hiredis]==6.4.0
 stripe==11.5.0
 resend==2.5.1
 APScheduler==3.11.0

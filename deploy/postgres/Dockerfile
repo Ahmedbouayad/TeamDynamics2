@@ -28,3 +28,10 @@ RUN chown postgres:postgres \
 
 COPY deploy/postgres/pg_hba.conf /etc/postgresql/pg_hba.conf
 RUN chmod 644 /etc/postgresql/pg_hba.conf
+
+# The role-creation script is baked in rather than bind-mounted so that a
+# Windows checkout cannot hand the entrypoint a CRLF file. It still only runs
+# on an empty data directory.
+COPY deploy/postgres/init/ /docker-entrypoint-initdb.d/
+RUN sed -i 's/\r$//' /docker-entrypoint-initdb.d/*.sh \
+    && chmod 755 /docker-entrypoint-initdb.d/*.sh

@@ -52,6 +52,10 @@ COPY --from=builder /opt/venv /opt/venv
 # .dockerignore and are not needed at runtime.
 COPY --chown=app:app backend/ /app/
 
+# Belt and braces: a Windows checkout with CRLF would otherwise make sh fail
+# on the first line of the entrypoint with "set: Illegal option -".
+RUN sed -i 's/\r$//' /app/docker-entrypoint.sh
+
 USER 10001:10001
 
 EXPOSE 8000

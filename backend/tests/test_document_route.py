@@ -8,12 +8,54 @@ from fastapi.testclient import TestClient
 
 from models.document import DocumentAnalysisError
 from routers import document as document_router
+from routers.auth import require_auth, TokenData
+from services.rate_limiter import limiter
 
 
-def create_client() -> TestClient:
+@pytest.fixture(autouse=True)
+def _disable_rate_limiting():
+    """The endpoint is limited to 5 requests/hour; that is a production
+    control, not something these behaviour tests should trip over."""
+    previous = limiter.enabled
+    limiter.enabled = False
+    try:
+        yield
+    finally:
+        limiter.enabled = previous
+
+
+def create_client(authenticated: bool = True) -> TestClient:
+    """Build a client for the document router.
+
+    The endpoint now requires authentication (finding F5). Tests that exercise
+    extraction/validation behaviour override the dependency with a fixed user;
+    tests that assert the authorization boundary use ``authenticated=False``.
+    """
     app = FastAPI()
+    app.state.limiter = limiter
     app.include_router(document_router.router)
+
+    if authenticated:
+        async def _fake_user() -> TokenData:
+            return TokenData(
+                user_id="test-user",
+                email="test@example.com",
+                role="user",
+            )
+
+        app.dependency_overrides[require_auth] = _fake_user
+
     return TestClient(app)
+
+
+def test_document_route_requires_authentication():
+    """F5: anonymous callers must not be able to spend LLM budget."""
+    response = create_client(authenticated=False).post(
+        "/api/document/analyze",
+        files={"file": ("brief.txt", b"launch brief", "text/plain")},
+    )
+
+    assert response.status_code == 401
 
 
 def test_document_route_returns_valid_analysis(monkeypatch):
@@ -53,7 +95,7 @@ def test_document_route_keeps_non_extractable_text_as_a_400(monkeypatch):
 
     response = create_client().post(
         "/api/document/analyze",
-        files={"file": ("scan.pdf", b"pdf", "application/pdf")},
+        files={"file": ("scan.pdf", b"%PDF-1.4\nempty", "application/pdf")},
     )
 
     assert response.status_code == 400
@@ -101,26 +143,50 @@ def test_document_route_rejects_oversized_files():
         },
     )
 
-    assert response.status_code == 400
+    # 413 is the correct status for an over-limit body; the previous 400 was
+    # semantically wrong but harmless. Behaviour is otherwise unchanged.
+    assert response.status_code == 413
     assert response.json()["detail"] == "File too large. Maximum size is 10MB."
 
 
+def test_document_route_rejects_content_that_does_not_match_extension():
+    """F7: a renamed non-PDF must not reach the parser."""
+    response = create_client().post(
+        "/api/document/analyze",
+        files={"file": ("fake.pdf", b"this is plain text", "application/pdf")},
+    )
+
+    assert response.status_code == 400
+    assert "does not match" in response.json()["detail"]
+
+
+def test_document_route_rejects_binary_content_in_text_extension():
+    """F7: .txt must decode as UTF-8."""
+    response = create_client().post(
+        "/api/document/analyze",
+        files={"file": ("notes.txt", b"\xff\xfe\x00\x01", "text/plain")},
+    )
+
+    assert response.status_code == 400
+    assert "not valid UTF-8" in response.json()["detail"]
+
+
 @pytest.mark.parametrize(
-    ("filename", "expected_detail"),
+    ("filename", "payload", "expected_detail"),
     [
-        ("broken.pdf", "Could not extract text from PDF file."),
-        ("broken.docx", "Could not extract text from DOCX file."),
-        ("broken.xlsx", "Could not extract text from XLSX file."),
+        ("broken.pdf", b"%PDF-1.4\nnot a valid document", "Could not extract text from PDF file."),
+        ("broken.docx", b"PK\x03\x04not a valid document", "Could not extract text from DOCX file."),
+        ("broken.xlsx", b"PK\x03\x04not a valid document", "Could not extract text from XLSX file."),
     ],
 )
 @pytest.mark.filterwarnings(
     r"ignore:^PyPDF2 is deprecated\. Please move to the pypdf library instead\.$:"
     r"DeprecationWarning"
 )
-def test_document_route_sanitizes_malformed_supported_files(filename, expected_detail):
+def test_document_route_sanitizes_malformed_supported_files(filename, payload, expected_detail):
     response = create_client().post(
         "/api/document/analyze",
-        files={"file": (filename, b"not a valid document", "application/octet-stream")},
+        files={"file": (filename, payload, "application/octet-stream")},
     )
 
     assert response.status_code == 400

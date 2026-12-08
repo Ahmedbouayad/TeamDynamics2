@@ -3,7 +3,6 @@
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { AlertTriangle } from "lucide-react";
-import type { Metrics } from "@/app/simulation/types";
 
 interface ExitConfirmModalProps {
   open: boolean;

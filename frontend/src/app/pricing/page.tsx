@@ -59,23 +59,27 @@ const PLAN_FEATURES: Record<string, string[]> = {
 function PricingContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, token, isLoading: authLoading } = useAuth();
+  const { user, isAuthenticated } = useAuth();
   const [plans, setPlans] = useState<CreditPlan[]>([]);
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
-  const [showSuccess, setShowSuccess] = useState(false);
-  const [showCancelled, setShowCancelled] = useState(false);
+  const [dismissedPayment, setDismissedPayment] = useState<string | null>(null);
 
-  // Check for payment result
+  // Payment banners are derived from the URL so nothing is written to state
+  // during render; the timeout only dismisses an already-visible banner.
+  const paymentResult = searchParams.get("payment");
+  const showSuccess =
+    paymentResult === "success" && dismissedPayment !== "success";
+  const showCancelled =
+    paymentResult === "cancelled" && dismissedPayment !== "cancelled";
+
   useEffect(() => {
-    const payment = searchParams.get("payment");
-    if (payment === "success") {
-      setShowSuccess(true);
-      setTimeout(() => setShowSuccess(false), 5000);
-    } else if (payment === "cancelled") {
-      setShowCancelled(true);
-      setTimeout(() => setShowCancelled(false), 4000);
-    }
-  }, [searchParams]);
+    if (!paymentResult) return;
+    const timer = setTimeout(
+      () => setDismissedPayment(paymentResult),
+      paymentResult === "success" ? 5000 : 4000,
+    );
+    return () => clearTimeout(timer);
+  }, [paymentResult]);
 
   // Fetch plans
   useEffect(() => {
@@ -99,7 +103,7 @@ function PricingContent() {
   }, []);
 
   const handlePurchase = async (planId: string) => {
-    if (!token) {
+    if (!isAuthenticated) {
       router.push("/login");
       return;
     }
@@ -109,10 +113,7 @@ function PricingContent() {
       const frontendUrl = window.location.origin;
       const res = await fetch(`${API_BASE}/api/payment/create-checkout`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           package_id: planId,
           success_url: `${frontendUrl}/dashboard?payment=success`,
@@ -123,7 +124,7 @@ function PricingContent() {
       if (res.ok) {
         const data = await res.json();
         if (data.checkout_url) {
-          window.location.href = data.checkout_url;
+          window.location.assign(data.checkout_url);
           return;
         }
       }

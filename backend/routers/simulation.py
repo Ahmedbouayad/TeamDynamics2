@@ -19,6 +19,59 @@ from routers.auth import get_current_user, require_auth, TokenData
 
 router = APIRouter(prefix="/api/simulation", tags=["simulation"])
 
+
+# ── Authorization helpers ─────────────────────────────────────────────
+#
+# Access model (documented in docs/audit/security-assessment.md):
+#
+#   * A simulation with `user_id IS NULL` is the public Quick Demo. It holds
+#     no user data, so anyone may read it and intervene — that is the demo.
+#   * A simulation owned by a user is private. Only the owner may read its
+#     live state, replay it, or mutate it.
+#   * The executive report is additionally readable by anyone once the owner
+#     publishes it (`is_public = TRUE`), which is what the Share button does.
+#
+# Non-owned identifiers return 404 rather than 403 so IDs cannot be
+# enumerated by probing for 403 responses.
+
+def _is_anonymous_demo(sim: dict) -> bool:
+    return sim.get("user_id") is None
+
+
+async def _load_simulation(sim_id: str) -> dict:
+    from models.database import get_simulation
+
+    sim = await get_simulation(sim_id)
+    if not sim:
+        raise HTTPException(status_code=404, detail="Simulation not found")
+    return sim
+
+
+async def _authorize_owner(sim_id: str, current_user: TokenData | None) -> dict:
+    """Owner-only access. The anonymous demo is shared by design."""
+    sim = await _load_simulation(sim_id)
+    if _is_anonymous_demo(sim):
+        return sim
+    if current_user is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    if current_user.user_id != sim.get("user_id"):
+        raise HTTPException(status_code=404, detail="Simulation not found")
+    return sim
+
+
+async def _authorize_report(sim_id: str, current_user: TokenData | None) -> dict:
+    """Read access for a report: owner, public Quick Demo, or published."""
+    sim = await _load_simulation(sim_id)
+    if _is_anonymous_demo(sim):
+        return sim
+    if sim.get("is_public"):
+        return sim
+    if current_user is not None and current_user.user_id == sim.get("user_id"):
+        return sim
+    # Published-and-shared is the only anonymous path; everything else is 404.
+    raise HTTPException(status_code=404, detail="Simulation not found")
+
+
 def _raise_intervention_http(error: ValueError) -> None:
     detail = str(error)
     lowered = detail.lower()
@@ -35,7 +88,9 @@ def _raise_intervention_http(error: ValueError) -> None:
 async def preview_simulation_intervention(
     sim_id: str,
     request: InterventionRequest,
+    current_user: TokenData | None = Depends(get_current_user),
 ):
+    await _authorize_owner(sim_id, current_user)
     try:
         return await preview_intervention(sim_id, request)
     except ValueError as error:
@@ -46,7 +101,9 @@ async def preview_simulation_intervention(
 async def undo_simulation_intervention(
     sim_id: str,
     intervention_id: str,
+    current_user: TokenData | None = Depends(get_current_user),
 ):
+    await _authorize_owner(sim_id, current_user)
     try:
         from routers.websocket import broadcast_message
 
@@ -63,7 +120,9 @@ async def undo_simulation_intervention(
 async def update_simulation_control(
     sim_id: str,
     request: SimulationControlRequest,
+    current_user: TokenData | None = Depends(get_current_user),
 ):
+    await _authorize_owner(sim_id, current_user)
     try:
         from routers.websocket import broadcast_control_state
 
@@ -85,6 +144,7 @@ async def generate_crisis(
     request: Request,
     response: Response,
     req: GenerateCrisisRequest,
+    current_user: TokenData = Depends(require_auth),
 ):
     """Generate a custom crisis tailored to the company using AI."""
     from services.llm_service import generate_tailored_crisis
@@ -147,8 +207,12 @@ async def create_demo_simulation(request: Request, response: Response):
 
 
 @router.get("/{sim_id}/status")
-async def get_sim_status(sim_id: str):
+async def get_sim_status(
+    sim_id: str,
+    current_user: TokenData | None = Depends(get_current_user),
+):
     """Get current simulation status, round, agents, messages, and metrics."""
+    await _authorize_owner(sim_id, current_user)
     state = await get_simulation_state(sim_id)
     if not state:
         raise HTTPException(status_code=404, detail="Simulation not found")
@@ -184,8 +248,13 @@ async def get_sim_status(sim_id: str):
 
 
 @router.post("/{sim_id}/intervene")
-async def intervene(sim_id: str, request: InterventionRequest):
+async def intervene(
+    sim_id: str,
+    request: InterventionRequest,
+    current_user: TokenData | None = Depends(get_current_user),
+):
     """Send a God Mode intervention to an active simulation."""
+    await _authorize_owner(sim_id, current_user)
     state = await get_simulation_state(sim_id)
     if not state:
         raise HTTPException(status_code=404, detail="Simulation not found")
@@ -217,7 +286,10 @@ async def intervene(sim_id: str, request: InterventionRequest):
 
 
 @router.get("/{sim_id}/report")
-async def get_report(sim_id: str):
+async def get_report(
+    sim_id: str,
+    current_user: TokenData | None = Depends(get_current_user),
+):
     """Generate and return the post-simulation report.
 
     Reports are generated once by AI and then persisted to the database.
@@ -225,6 +297,8 @@ async def get_report(sim_id: str):
     """
     import json
     from models.database import get_saved_report, save_report
+
+    await _authorize_report(sim_id, current_user)
 
     # Check for a previously saved report first
     saved = await get_saved_report(sim_id)
@@ -250,7 +324,10 @@ async def get_report(sim_id: str):
 
 
 @router.post("/compare")
-async def compare_simulations(body: dict):
+async def compare_simulations(
+    body: dict,
+    current_user: TokenData = Depends(require_auth),
+):
     """Compare 2-3 completed simulations side-by-side.
 
     Expects: { "simulation_ids": ["sim-a", "sim-b", ...] }
@@ -267,6 +344,9 @@ async def compare_simulations(body: dict):
 
     results = []
     for sid in sim_ids:
+        # Authorization first: never reveal whether an unowned ID exists.
+        await _authorize_owner(sid, current_user)
+
         # Get simulation metadata
         sim = await get_simulation(sid)
         if not sim:
@@ -313,10 +393,15 @@ async def compare_simulations(body: dict):
 
 
 @router.get("/{sim_id}/replay")
-async def get_replay_data(sim_id: str):
+async def get_replay_data(
+    sim_id: str,
+    current_user: TokenData | None = Depends(get_current_user),
+):
     """Get full simulation data structured for client-side replay playback.
     Only available for completed simulations. Returns messages grouped by round
     with agent states and metrics snapshots per round."""
+    await _authorize_owner(sim_id, current_user)
+
     import json as _json
     from models.database import (
         get_simulation, get_agents, get_messages,
@@ -437,3 +522,44 @@ async def get_replay_data(sim_id: str):
         "metrics_history": metrics_history,
         "report_summary": report_summary,
     }
+
+
+# ── Report sharing ────────────────────────────────────────────────────
+#
+# Reports are private by default. Publishing makes the report readable by
+# anyone holding the link, which is what the Share button relies on.
+
+@router.post("/{sim_id}/publish")
+async def publish_report(
+    sim_id: str,
+    current_user: TokenData = Depends(require_auth),
+):
+    """Make this simulation's report readable by link holders."""
+    from models.database import set_simulation_public
+
+    sim = await _load_simulation(sim_id)
+    if _is_anonymous_demo(sim):
+        return {"simulation_id": sim_id, "is_public": True}
+    if current_user.user_id != sim.get("user_id"):
+        raise HTTPException(status_code=404, detail="Simulation not found")
+
+    await set_simulation_public(sim_id, True)
+    return {"simulation_id": sim_id, "is_public": True}
+
+
+@router.delete("/{sim_id}/publish")
+async def unpublish_report(
+    sim_id: str,
+    current_user: TokenData = Depends(require_auth),
+):
+    """Revoke link access to this simulation's report."""
+    from models.database import set_simulation_public
+
+    sim = await _load_simulation(sim_id)
+    if _is_anonymous_demo(sim):
+        return {"simulation_id": sim_id, "is_public": True}
+    if current_user.user_id != sim.get("user_id"):
+        raise HTTPException(status_code=404, detail="Simulation not found")
+
+    await set_simulation_public(sim_id, False)
+    return {"simulation_id": sim_id, "is_public": False}

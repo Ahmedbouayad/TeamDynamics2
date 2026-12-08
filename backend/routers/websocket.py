@@ -18,6 +18,7 @@ from services.simulation_engine import (
 from services.decision_engine import get_tracker
 from models.schemas import SimulationStatus
 from services.simulation_events import enrich_system_message
+from services.auth_service import decode_access_token, token_is_revoked, SESSION_COOKIE_NAME
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -364,7 +365,43 @@ async def simulation_websocket(websocket: WebSocket, sim_id: str):
     WebSocket endpoint for streaming simulation events.
     On connect: sends current state, ensures simulation is running in background.
     Clients are pure viewers — disconnecting does NOT stop the simulation.
+
+    Authorization: the simulation must be the public Quick Demo (no owner) or
+    belong to the authenticated user. The token comes from the HttpOnly
+    session cookie set at login, or from a ``?token=`` query parameter for
+    non-browser clients. Unauthorized handshakes are rejected before the
+    socket is accepted, so no events are ever streamed.
     """
+    from models.database import get_simulation
+
+    token = websocket.query_params.get("token") or websocket.cookies.get(SESSION_COOKIE_NAME)
+    token_data = decode_access_token(token) if token else None
+    if token_data and await token_is_revoked(token_data):
+        token_data = None
+
+    try:
+        sim_row = await get_simulation(sim_id)
+    except Exception as exc:  # database unavailable — fail closed
+        logger.error("WebSocket authorization lookup failed for %s: %s", sim_id, exc)
+        await websocket.close(code=1011, reason="Authorization unavailable")
+        return
+
+    if not sim_row:
+        await websocket.close(code=1008, reason="Simulation not found")
+        return
+
+    owner = sim_row.get("user_id")
+    if owner is not None:
+        if token_data is None or token_data.user_id != owner:
+            logger.warning(
+                "Rejected WebSocket for simulation %s: owner=%s caller=%s",
+                sim_id,
+                owner,
+                token_data.user_id if token_data else "anonymous",
+            )
+            await websocket.close(code=1008, reason="Not authorized")
+            return
+
     await websocket.accept()
 
     # Register connection

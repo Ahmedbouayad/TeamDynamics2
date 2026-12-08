@@ -6,6 +6,7 @@ Multi-agent AI simulation engine for team dynamics.
 import os
 import asyncio
 import logging
+import secrets
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
@@ -204,8 +205,72 @@ app.add_middleware(
         "Accept",
         "Origin",
         "X-Requested-With",
+        "X-CSRF-Token",
     ],
 )
+
+
+# ── CSRF protection for cookie-authenticated requests ─────────────────
+# The browser session lives in an HttpOnly cookie, so state-changing requests
+# that rely on that cookie must also present the readable CSRF cookie value in
+# the X-CSRF-Token header. Requests that authenticate with an explicit
+# Authorization header are not cookie-authenticated and are exempt, because a
+# cross-site page cannot set that header.
+_UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+@app.middleware("http")
+async def csrf_protection_middleware(request: Request, call_next):
+    if request.method in _UNSAFE_METHODS:
+        from services.auth_service import SESSION_COOKIE_NAME, CSRF_COOKIE_NAME
+
+        uses_cookie_auth = bool(request.cookies.get(SESSION_COOKIE_NAME))
+        has_bearer = request.headers.get("authorization", "").startswith("Bearer ")
+        if uses_cookie_auth and not has_bearer:
+            header_token = request.headers.get("x-csrf-token", "")
+            cookie_token = request.cookies.get(CSRF_COOKIE_NAME, "")
+            if (
+                not header_token
+                or not cookie_token
+                or not secrets.compare_digest(header_token, cookie_token)
+            ):
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "CSRF validation failed"},
+                )
+    return await call_next(request)
+
+
+# ── Security headers ──────────────────────────────────────────────────
+# Defence in depth: Nginx sets the authoritative headers for HTML, this
+# covers API responses and any deployment that exposes the app directly.
+_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Content-Security-Policy": (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: https:; "
+        "font-src 'self' data:; "
+        "connect-src 'self' ws: wss: https:; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'; "
+        "frame-ancestors 'none'"
+    ),
+}
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    for name, value in _SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    return response
 
 
 @app.middleware("http")
@@ -271,8 +336,20 @@ app.include_router(email_router)
 app.include_router(admin_router)
 
 
+@app.get("/healthz")
+async def liveness_probe():
+    """Minimal liveness probe — no internal detail is disclosed.
+
+    Used by the container healthcheck, Nginx and the deploy gate.
+    """
+    return {"status": "ok"}
+
+
 @app.get("/health")
 async def health_check():
+    """Readiness detail. Restricted to internal callers in production."""
+    if _is_production_env():
+        return {"status": "healthy"}
     return {
         "status": "healthy",
         "service": "TeamDynamics Backend",
@@ -287,7 +364,9 @@ async def health_check():
 async def debug_sentry():
     """Test endpoint to verify Sentry integration.
     Raises a deliberate exception — should appear in your Sentry dashboard.
-    Remove or protect this endpoint in production."""
+    Disabled entirely in production."""
+    if _is_production_env():
+        return JSONResponse(status_code=404, content={"detail": "Not found"})
     if os.getenv("SENTRY_DEBUG_ENDPOINT_ENABLED", "").lower() not in {"1", "true", "yes"}:
         return JSONResponse(status_code=404, content={"detail": "Not found"})
     raise RuntimeError("Sentry test: this error was triggered intentionally via /debug-sentry")

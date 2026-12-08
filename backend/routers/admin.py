@@ -19,8 +19,24 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 # ── Auth Helper ───────────────────────────────────────────────────────
 
 async def require_admin(current_user: TokenData = Depends(require_auth)) -> TokenData:
-    """Require admin role — raises 403 if not admin."""
+    """Require admin role — raises 403 if not admin.
+
+    The role claim inside the token is a 7-day snapshot. It is re-checked
+    against the database so that removing admin rights takes effect
+    immediately instead of when the token expires. The lookup fails closed.
+    """
     if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    from models.database import get_user_by_id
+
+    try:
+        user = await get_user_by_id(current_user.user_id)
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("Admin role re-check failed for %s: %s", current_user.user_id, exc)
+        raise HTTPException(status_code=403, detail="Admin access required") from exc
+
+    if not user or user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     return current_user
 

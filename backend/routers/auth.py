@@ -4,8 +4,9 @@ Authentication routes — register, login, Google OAuth, and user profile.
 
 import os
 import uuid
+import secrets
 import logging
-from fastapi import APIRouter, Body, HTTPException, Depends, Request, Response
+from fastapi import APIRouter, Body, Cookie, HTTPException, Depends, Request, Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr, Field
 from typing import Annotated, Optional
@@ -15,6 +16,8 @@ import httpx
 from services.auth_service import (
     hash_password, verify_password, create_access_token,
     decode_access_token, is_admin_email, TokenData,
+    token_is_revoked, revoke_token,
+    SESSION_COOKIE_NAME, CSRF_COOKIE_NAME, ACCESS_TOKEN_EXPIRE_MINUTES,
 )
 from models.database import (
     create_user, get_user_by_email, get_user_by_id,
@@ -65,26 +68,106 @@ class UserResponse(BaseModel):
     auth_provider: str
 
 
+# ── Session cookies ───────────────────────────────────────────────────
+
+def _cookie_secure() -> bool:
+    """Cookies must be Secure over HTTPS; allow plain HTTP for local lab use."""
+    raw = os.getenv("COOKIE_SECURE", "").strip().lower()
+    if raw in {"1", "true", "yes"}:
+        return True
+    if raw in {"0", "false", "no"}:
+        return False
+    env = (os.getenv("ENVIRONMENT") or os.getenv("APP_ENV") or "").lower()
+    return env in {"production", "prod"}
+
+
+def issue_session(response: Response, token: str) -> str:
+    """Store the JWT in an HttpOnly cookie and return a CSRF token.
+
+    The JWT is never readable by JavaScript, so an XSS payload can no longer
+    exfiltrate a bearer token. The CSRF companion cookie is readable on
+    purpose: the client echoes it in ``X-CSRF-Token`` for state-changing
+    requests, which a cross-site attacker cannot read.
+    """
+    secure = _cookie_secure()
+    csrf = secrets.token_urlsafe(24)
+    max_age = ACCESS_TOKEN_EXPIRE_MINUTES * 60
+
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=max_age,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+        path="/",
+    )
+    response.set_cookie(
+        key=CSRF_COOKIE_NAME,
+        value=csrf,
+        max_age=max_age,
+        httponly=False,
+        secure=secure,
+        samesite="lax",
+        path="/",
+    )
+    return csrf
+
+
+def clear_session(response: Response) -> None:
+    for name in (SESSION_COOKIE_NAME, CSRF_COOKIE_NAME):
+        response.delete_cookie(key=name, path="/")
+
+
 # ── Auth Dependency ───────────────────────────────────────────────────
 
+def _extract_token(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None,
+) -> tuple[str | None, bool]:
+    """Return (token, came_from_cookie).
+
+    The Authorization header takes precedence so API clients and existing
+    integrations keep working; the cookie is the browser default.
+    """
+    if credentials and credentials.credentials:
+        return credentials.credentials, False
+    cookie_token = request.cookies.get(SESSION_COOKIE_NAME)
+    if cookie_token:
+        return cookie_token, True
+    return None, False
+
+
+async def _resolve(token: str | None) -> TokenData | None:
+    if not token:
+        return None
+    token_data = decode_access_token(token)
+    if not token_data:
+        return None
+    if await token_is_revoked(token_data):
+        return None
+    return token_data
+
+
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
 ) -> TokenData | None:
     """Extract and validate the current user from the JWT token.
     Returns None if no token is provided (allows optional auth)."""
-    if not credentials:
-        return None
-    token_data = decode_access_token(credentials.credentials)
-    return token_data
+    token, _ = _extract_token(request, credentials)
+    return await _resolve(token)
 
 
 async def require_auth(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
 ) -> TokenData:
     """Require authentication — raises 401 if no valid token."""
-    if not credentials:
+    token, _ = _extract_token(request, credentials)
+    if not token:
         raise HTTPException(status_code=401, detail="Authentication required")
-    token_data = decode_access_token(credentials.credentials)
+    token_data = await _resolve(token)
     if not token_data:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
     return token_data
@@ -131,6 +214,7 @@ async def register(
     except Exception as e:
         logger.warning(f"Drip enrollment failed for {user_id}: {e}")
 
+    issue_session(response, token)
     return {"token": token, "user": user}
 
 
@@ -160,6 +244,8 @@ async def login(
         "email": user["email"],
         "role": user["role"],
     })
+
+    issue_session(response, token)
 
     return {
         "token": token,
@@ -254,7 +340,29 @@ async def google_auth(
         "role": user["role"],
     })
 
+    issue_session(response, token)
+
     return {"token": token, "user": user}
+
+
+@router.post("/logout")
+async def logout(
+    request: Request,
+    response: Response,
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
+):
+    """Revoke the current token server-side and clear the session cookies.
+
+    Deliberately does not require a valid token: an expired or revoked session
+    must still be able to clear its own cookies, otherwise the browser keeps a
+    dead credential forever.
+    """
+    token, _ = _extract_token(request, credentials)
+    token_data = await _resolve(token)
+    if token_data:
+        await revoke_token(token_data)
+    clear_session(response)
+    return {"status": "signed_out"}
 
 
 @router.get("/me")

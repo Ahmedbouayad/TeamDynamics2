@@ -26,6 +26,53 @@ DATABASE_URL = os.getenv(
 _pool: asyncpg.Pool | None = None
 
 
+def _build_db_ssl_context(needs_ssl: bool, qs: dict) -> "ssl.SSLContext | None":
+    """Build the TLS context used for the PostgreSQL connection.
+
+    Three modes, selected by configuration:
+
+    1. ``DB_SSL_CA=/path/ca.crt`` — full verification against that CA
+       (the deployment default). ``check_hostname`` and ``CERT_REQUIRED`` are
+       enabled, so an on-path attacker cannot impersonate the database.
+    2. ``DB_SSL_VERIFY=true`` (or ``sslmode=verify-full`` in the URL) — full
+       verification against the system trust store.
+    3. otherwise — encrypted but unverified, preserved for hosted providers
+       (Supabase/Railway poolers) whose certificates are not in the system
+       store. This mode logs a warning because it does not authenticate the
+       server.
+    """
+    if not needs_ssl:
+        return None
+
+    ca_file = os.getenv("DB_SSL_CA", "").strip()
+    verify_flag = os.getenv("DB_SSL_VERIFY", "").strip().lower()
+    sslmode = (qs.get("sslmode") or [""])[0].lower()
+
+    if ca_file:
+        ctx = ssl.create_default_context(cafile=ca_file)
+        ctx.check_hostname = True
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        logger.info("Database TLS: certificate verification enabled (private CA)")
+        return ctx
+
+    if verify_flag in {"true", "1", "require", "verify-full", "yes"} or sslmode == "verify-full":
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = True
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        logger.info("Database TLS: certificate verification enabled (system CA store)")
+        return ctx
+
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    logger.warning(
+        "Database TLS is encrypted but the server certificate is NOT verified. "
+        "Set DB_SSL_CA or DB_SSL_VERIFY=true in any environment with real data."
+    )
+    return ctx
+
+
+
 async def get_pool() -> asyncpg.Pool:
     """Get or create the connection pool."""
     global _pool
@@ -42,10 +89,7 @@ async def get_pool() -> asyncpg.Pool:
         # Strip sslmode from URL since asyncpg handles it via ssl parameter
         clean_url = DATABASE_URL.split("?")[0]
 
-        ssl_ctx = ssl.create_default_context() if needs_ssl else None
-        if ssl_ctx:
-            ssl_ctx.check_hostname = False
-            ssl_ctx.verify_mode = ssl.CERT_NONE
+        ssl_ctx = _build_db_ssl_context(needs_ssl, qs)
 
         logger.info(f"🔌 Connecting to database at {parsed.hostname}:{parsed.port or 5432}...")
 
@@ -234,7 +278,74 @@ async def init_db():
         except Exception:
             pass  # Column already exists
 
+        # ── Report sharing flag ───────────────────────────────────────────
+        # Reports are private by default. A share link only works after the
+        # owner explicitly publishes the report.
+        try:
+            await conn.execute("""
+                ALTER TABLE simulations ADD COLUMN IF NOT EXISTS is_public BOOLEAN DEFAULT FALSE
+            """)
+        except Exception:
+            pass  # Column already exists
+
+        # ── Token revocation (logout / forced sign-out) ───────────────────        # A row here means the JWT with that `jti` is no longer accepted, even
+        # if it has not expired yet.
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS revoked_tokens (
+                jti TEXT PRIMARY KEY,
+                user_id TEXT,
+                expires_at TIMESTAMPTZ,
+                revoked_at TIMESTAMPTZ DEFAULT NOW()
+            )
+        """)
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires ON revoked_tokens (expires_at)"
+        )
+
+        # ── Read-path indexes ─────────────────────────────────────────────
+        # Without these, every status/report/replay request scans the table.
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_messages_simulation ON messages (simulation_id)"
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_agents_simulation ON agents (simulation_id)"
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_simulations_user ON simulations (user_id)"
+        )
+
     logger.info("✅ PostgreSQL database initialized")
+
+
+async def is_token_revoked(jti: str) -> bool:
+    """Return True when this token id has been revoked."""
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow("SELECT 1 FROM revoked_tokens WHERE jti=$1", jti)
+        return row is not None
+
+
+async def revoke_token(jti: str, user_id: str | None, expires_at: int | None) -> None:
+    """Record a revocation. Idempotent."""
+    from datetime import datetime, timezone
+
+    exp_dt = (
+        datetime.fromtimestamp(expires_at, tz=timezone.utc)
+        if expires_at
+        else None
+    )
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """INSERT INTO revoked_tokens (jti, user_id, expires_at)
+               VALUES ($1, $2, $3)
+               ON CONFLICT (jti) DO NOTHING""",
+            jti, user_id, exp_dt,
+        )
+        # Opportunistic pruning: revoked tokens are useless once expired.
+        await conn.execute(
+            "DELETE FROM revoked_tokens WHERE expires_at IS NOT NULL AND expires_at < NOW()"
+        )
 
 
 async def close_db():
@@ -372,6 +483,15 @@ async def get_simulation(sim_id: str) -> dict | None:
     async with pool.acquire() as conn:
         row = await conn.fetchrow("SELECT * FROM simulations WHERE id=$1", sim_id)
         return _record_to_dict(row) if row else None
+
+
+async def set_simulation_public(sim_id: str, is_public: bool) -> None:
+    """Publish or unpublish a simulation's report for link sharing."""
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE simulations SET is_public=$1 WHERE id=$2", is_public, sim_id
+        )
 
 
 async def save_agent(sim_id: str, agent_id: str, name: str, role: str,

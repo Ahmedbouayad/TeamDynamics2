@@ -53,13 +53,37 @@ def _load_secret_key() -> str:
 
 SECRET_KEY = _load_secret_key()
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
+
+# Token lifetime is configurable so deployments can shorten it without a code
+# change. Default stays at the historical 7 days to avoid breaking existing
+# sessions during rollout; the container deployment sets a shorter value.
+def _token_ttl_minutes() -> int:
+    raw = os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "").strip()
+    if raw:
+        try:
+            value = int(raw)
+            if 1 <= value <= 60 * 24 * 30:
+                return value
+        except ValueError:
+            pass
+    return 60 * 24 * 7
+
+
+ACCESS_TOKEN_EXPIRE_MINUTES = _token_ttl_minutes()
+
+# Name of the HttpOnly session cookie and the readable CSRF companion cookie.
+SESSION_COOKIE_NAME = "td_token"
+CSRF_COOKIE_NAME = "td_csrf"
 
 
 class TokenData(BaseModel):
     user_id: str
     email: str
     role: str
+    # `jti` identifies this specific token so it can be revoked server-side.
+    # `exp` is the Unix expiry, needed to prune the revocation table.
+    jti: Optional[str] = None
+    exp: Optional[int] = None
 
 
 def _hash_sync(password: str) -> str:
@@ -83,10 +107,16 @@ async def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
-    """Create a JWT access token."""
+    """Create a JWT access token.
+
+    Every token carries a unique `jti` and an `iat` timestamp so it can be
+    individually revoked (logout) rather than relying on expiry alone.
+    """
     to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
-    to_encode.update({"exp": expire})
+    now = datetime.now(timezone.utc)
+    expire = now + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
+    to_encode.setdefault("jti", secrets.token_urlsafe(16))
+    to_encode.update({"exp": expire, "iat": int(now.timestamp())})
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 
@@ -99,9 +129,45 @@ def decode_access_token(token: str) -> TokenData | None:
         role = payload.get("role", "user")
         if user_id is None or email is None:
             return None
-        return TokenData(user_id=user_id, email=email, role=role)
+        return TokenData(
+            user_id=user_id,
+            email=email,
+            role=role,
+            jti=payload.get("jti"),
+            exp=payload.get("exp"),
+        )
     except JWTError:
         return None
+
+
+async def token_is_revoked(token_data: TokenData) -> bool:
+    """Return True if this token was explicitly revoked (logout).
+
+    Fails *closed* on unexpected errors only when the database is reachable;
+    a database outage is already fatal for every authenticated route, so the
+    lookup degrades to "not revoked" and is logged rather than turning a
+    database blip into a global 401 storm.
+    """
+    if not token_data.jti:
+        return False
+    try:
+        from models.database import is_token_revoked
+
+        return await is_token_revoked(token_data.jti)
+    except Exception as exc:  # pragma: no cover - defensive
+        import logging
+
+        logging.getLogger(__name__).warning("Token revocation lookup failed: %s", exc)
+        return False
+
+
+async def revoke_token(token_data: TokenData) -> None:
+    """Persist a revocation entry so the token cannot be reused."""
+    if not token_data.jti:
+        return
+    from models.database import revoke_token as _revoke
+
+    await _revoke(token_data.jti, token_data.user_id, token_data.exp)
 
 
 def is_admin_email(email: str) -> bool:

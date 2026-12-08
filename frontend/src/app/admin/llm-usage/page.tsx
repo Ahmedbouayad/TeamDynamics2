@@ -68,7 +68,7 @@ async function readError(res: Response, fallback: string): Promise<string> {
 
 export default function LlmUsageAdminPage() {
   const router = useRouter();
-  const { user, token, isLoading, isAdmin } = useAuth();
+  const { user, isAuthenticated, isLoading, isAdmin } = useAuth();
   const [stats, setStats] = useState<LlmUsageStats | null>(null);
   const [dailyCap, setDailyCap] = useState("");
   const [loading, setLoading] = useState(true);
@@ -82,13 +82,11 @@ export default function LlmUsageAdminPage() {
   }, [isLoading, user, isAdmin, router]);
 
   const fetchStats = useCallback(async () => {
-    if (!token) return;
+    if (!isAuthenticated) return;
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${API_BASE}/api/admin/llm-usage`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await fetch(`${API_BASE}/api/admin/llm-usage`);
       if (!res.ok) {
         throw new Error(await readError(res, "Failed to load LLM usage"));
       }
@@ -100,14 +98,14 @@ export default function LlmUsageAdminPage() {
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [isAuthenticated]);
 
   useEffect(() => {
-    if (token && isAdmin) void fetchStats();
-  }, [token, isAdmin, fetchStats]);
+    if (isAuthenticated && isAdmin) void fetchStats();
+  }, [isAuthenticated, isAdmin, fetchStats]);
 
   async function updateBudget() {
-    if (!token) return;
+    if (!isAuthenticated) return;
     const parsed = Number(dailyCap);
     if (!Number.isFinite(parsed) || parsed < 0) {
       setError("Daily budget must be a number greater than or equal to 0.");
@@ -120,10 +118,7 @@ export default function LlmUsageAdminPage() {
     try {
       const res = await fetch(`${API_BASE}/api/admin/llm-budget`, {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ daily_cap_usd: parsed }),
       });
       if (!res.ok) {

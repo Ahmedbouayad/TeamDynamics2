@@ -37,7 +37,7 @@ function getGuideVisibilityServerSnapshot() {
 
 export default function DashboardPage() {
   const router = useRouter();
-  const { user, token, isLoading, isAdmin, logout } = useAuth();
+  const { user, isAuthenticated, isLoading, isAdmin, logout } = useAuth();
   const [simulations, setSimulations] = useState<SimulationRecord[]>([]);
   const [isHistoryLoading, setIsHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -58,7 +58,7 @@ export default function DashboardPage() {
   }, [isLoading, router, user]);
 
   useEffect(() => {
-    if (!token) {
+    if (!isAuthenticated) {
       return;
     }
 
@@ -71,10 +71,7 @@ export default function DashboardPage() {
       try {
         const response = await fetch(
           `${API_BASE}/api/auth/me/simulations`,
-          {
-            headers: { Authorization: `Bearer ${token}` },
-            signal: controller.signal,
-          },
+          { signal: controller.signal },
         );
 
         if (!response.ok) {
@@ -107,7 +104,7 @@ export default function DashboardPage() {
     void fetchSimulations();
 
     return () => controller.abort();
-  }, [token]);
+  }, [isAuthenticated]);
 
   if (isLoading) {
     return (

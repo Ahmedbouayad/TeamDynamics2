@@ -38,7 +38,7 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 export default function SetupPage() {
   const router = useRouter();
   const {
-    token,
+    isAuthenticated,
     user,
     isLoading: authLoading,
     isAdmin,
@@ -92,14 +92,13 @@ export default function SetupPage() {
   }, [authLoading, router, user]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!isAuthenticated) return;
 
     const controller = new AbortController();
 
     async function fetchTemplates() {
       try {
         const response = await fetch(`${API_BASE}/api/agents/templates`, {
-          headers: { Authorization: `Bearer ${token}` },
           signal: controller.signal,
         });
         if (!response.ok) return;
@@ -118,7 +117,7 @@ export default function SetupPage() {
     void fetchTemplates();
 
     return () => controller.abort();
-  }, [token]);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -155,7 +154,7 @@ export default function SetupPage() {
   }, []);
 
   const handleSaveTemplate = async () => {
-    if (!templateName.trim() || selectedAgents.length === 0 || !token) {
+    if (!templateName.trim() || selectedAgents.length === 0 || !isAuthenticated) {
       return;
     }
 
@@ -163,10 +162,7 @@ export default function SetupPage() {
     try {
       const response = await fetch(`${API_BASE}/api/agents/templates`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: templateName.trim(),
           agents: selectedAgents,
@@ -199,15 +195,12 @@ export default function SetupPage() {
   };
 
   const handleLoadTemplate = async (templateId: string) => {
-    if (!token) return;
+    if (!isAuthenticated) return;
 
     setLoadingTemplate(templateId);
     try {
       const response = await fetch(
         `${API_BASE}/api/agents/templates/${templateId}`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        },
       );
 
       if (!response.ok) {
@@ -229,14 +222,13 @@ export default function SetupPage() {
   };
 
   const handleDeleteTemplate = async (templateId: string) => {
-    if (!token) return;
+    if (!isAuthenticated) return;
 
     try {
       const response = await fetch(
         `${API_BASE}/api/agents/templates/${templateId}`,
         {
           method: "DELETE",
-          headers: { Authorization: `Bearer ${token}` },
         },
       );
 
@@ -522,10 +514,7 @@ export default function SetupPage() {
 
       const response = await fetch(`${API_BASE}/api/simulation/create`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
 
@@ -692,7 +681,7 @@ export default function SetupPage() {
                   savingTemplate={savingTemplate}
                   loadingTemplate={loadingTemplate}
                   rosterFull={rosterFull}
-                  canUseTemplates={Boolean(token)}
+                  canUseTemplates={isAuthenticated}
                   onAddPreset={addPresetAgent}
                   onAddSuggestedAgent={addSuggestedAgent}
                   onCreateAgent={openCreateAgentDialog}

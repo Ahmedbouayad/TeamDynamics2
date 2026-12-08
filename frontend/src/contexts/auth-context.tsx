@@ -9,7 +9,9 @@ import {
   type ReactNode,
 } from "react";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+import { API_BASE, installApiFetchDefaults, setSessionToken } from "@/lib/api-client";
+
+const LEGACY_TOKEN_KEY = "td_token";
 
 function stringifyErrorDetail(detail: unknown): string {
   if (typeof detail === "string") return detail;
@@ -58,7 +60,11 @@ export interface User {
 
 interface AuthContextType {
   user: User | null;
-  token: string | null;
+  /**
+   * True once a session has been established. The credential itself lives in
+   * an HttpOnly cookie and is never readable from JavaScript.
+   */
+  isAuthenticated: boolean;
   isLoading: boolean;
   isAdmin: boolean;
   login: (email: string, password: string) => Promise<void>;
@@ -69,104 +75,129 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+interface AuthResponse {
+  user: User;
+  token?: string;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  const isAuthenticated = user !== null;
   const isAdmin = user?.role === "admin";
 
-  const fetchMe = useCallback(async (authToken: string) => {
+  const fetchMe = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/auth/me`, {
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
+      const res = await fetch(`${API_BASE}/api/auth/me`);
       if (res.ok) {
-        const data = await res.json();
-        setUser(data);
-        setToken(authToken);
-      } else {
-        // Invalid token
-        localStorage.removeItem("td_token");
-        setToken(null);
-        setUser(null);
+        setUser(await res.json());
+        return;
       }
+
+      // Migration path: a session created before the HttpOnly cookie existed
+      // is still stored in localStorage. Use it once, keep it in memory only,
+      // then delete the persisted copy. The next login sets the cookie.
+      const legacyToken =
+        typeof window !== "undefined"
+          ? window.localStorage.getItem(LEGACY_TOKEN_KEY)
+          : null;
+
+      if (legacyToken) {
+        const legacy = await fetch(`${API_BASE}/api/auth/me`, {
+          headers: { Authorization: `Bearer ${legacyToken}` },
+        });
+        if (legacy.ok) {
+          setUser(await legacy.json());
+          setSessionToken(legacyToken);
+        }
+        window.localStorage.removeItem(LEGACY_TOKEN_KEY);
+        return;
+      }
+
+      setUser(null);
     } catch {
-      // Network error — keep token but clear user
+      // Network error — leave the session unresolved rather than guessing.
       setUser(null);
     } finally {
       setIsLoading(false);
     }
   }, []);
 
-  // Load saved session on mount
+  // Install cookie/CSRF defaults before anything can issue a request, then
+  // rehydrate the session from the HttpOnly cookie.
   useEffect(() => {
+    installApiFetchDefaults();
+
     async function initializeSession() {
-      const savedToken = localStorage.getItem("td_token");
-      if (savedToken) {
-        await fetchMe(savedToken);
-      } else {
-        setIsLoading(false);
-      }
+      await fetchMe();
     }
 
     void initializeSession();
   }, [fetchMe]);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const res = await fetch(`${API_BASE}/api/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-    });
+  const establishSession = useCallback(async (res: Response) => {
     if (!res.ok) {
-      throw new Error(await getErrorMessage(res, "Login failed"));
+      throw new Error(await getErrorMessage(res, "Request failed"));
     }
-    const data = await res.json();
-    setToken(data.token);
+    const data = (await res.json()) as AuthResponse;
+    // The token is kept in memory for the current tab only: it lets the
+    // WebSocket pass a credential when the handshake is cross-origin, and is
+    // gone after a reload (the cookie re-authenticates instead).
+    setSessionToken(data.token ?? null);
     setUser(data.user);
-    localStorage.setItem("td_token", data.token);
   }, []);
 
-  const register = useCallback(async (email: string, password: string, name: string) => {
-    const res = await fetch(`${API_BASE}/api/auth/register`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password, name }),
-    });
-    if (!res.ok) {
-      throw new Error(await getErrorMessage(res, "Registration failed"));
-    }
-    const data = await res.json();
-    setToken(data.token);
-    setUser(data.user);
-    localStorage.setItem("td_token", data.token);
-  }, []);
+  const login = useCallback(
+    async (email: string, password: string) => {
+      const res = await fetch(`${API_BASE}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      await establishSession(res);
+    },
+    [establishSession],
+  );
 
-  const loginWithGoogle = useCallback(async (credential: string) => {
-    const res = await fetch(`${API_BASE}/api/auth/google`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ credential }),
-    });
-    if (!res.ok) {
-      throw new Error(await getErrorMessage(res, "Google login failed"));
-    }
-    const data = await res.json();
-    setToken(data.token);
-    setUser(data.user);
-    localStorage.setItem("td_token", data.token);
-  }, []);
+  const register = useCallback(
+    async (email: string, password: string, name: string) => {
+      const res = await fetch(`${API_BASE}/api/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password, name }),
+      });
+      await establishSession(res);
+    },
+    [establishSession],
+  );
+
+  const loginWithGoogle = useCallback(
+    async (credential: string) => {
+      const res = await fetch(`${API_BASE}/api/auth/google`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ credential }),
+      });
+      await establishSession(res);
+    },
+    [establishSession],
+  );
 
   const logout = useCallback(() => {
-    setToken(null);
+    // Clear the server-side session cookie. Best effort: local state is
+    // cleared regardless so the UI never keeps a stale identity.
+    void fetch(`${API_BASE}/api/auth/logout`, { method: "POST" }).catch(() => {});
+    setSessionToken(null);
     setUser(null);
-    localStorage.removeItem("td_token");
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem(LEGACY_TOKEN_KEY);
+    }
   }, []);
 
   return (
     <AuthContext.Provider
-      value={{ user, token, isLoading, isAdmin, login, register, loginWithGoogle, logout }}
+      value={{ user, isAuthenticated, isLoading, isAdmin, login, register, loginWithGoogle, logout }}
     >
       {children}
     </AuthContext.Provider>

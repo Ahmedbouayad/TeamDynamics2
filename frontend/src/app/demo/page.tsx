@@ -4,10 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import {
-  ArrowLeft,
   ArrowRight,
   Bot,
-  CheckCircle2,
   Database,
   Loader2,
   ShieldCheck,

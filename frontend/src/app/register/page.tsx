@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { Users, Mail, Lock, User, Eye, EyeOff, ArrowRight, Loader2, Sparkles } from "lucide-react";
+import { Mail, Lock, User, Eye, EyeOff, ArrowRight, Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/auth-context";
 
@@ -37,8 +37,8 @@ export default function RegisterPage() {
     try {
       await register(email, password, name);
       router.push("/dashboard");
-    } catch (err: any) {
-      setError(err.message || "Registration failed");
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "Registration failed");
     } finally {
       setIsLoading(false);
     }

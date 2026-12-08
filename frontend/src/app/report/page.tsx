@@ -522,11 +522,24 @@ function ReportContent() {
     }
   }, [report]);
 
-  const copyShareLink = () => {
-    if (typeof window !== "undefined") {
-      const shareUrl = `${window.location.origin}/share/${simId}`;
-      navigator.clipboard.writeText(shareUrl);
+  const copyShareLink = async () => {
+    if (typeof window === "undefined") return;
+
+    const shareUrl = `${window.location.origin}/share/${simId}`;
+    try {
+      // Reports are owner-only until explicitly published. Publish first so
+      // the link we hand out actually resolves for the recipient.
+      const res = await fetch(`${API_BASE}/api/simulation/${simId}/publish`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        toast.error("Failed to create a shareable link.");
+        return;
+      }
+      await navigator.clipboard.writeText(shareUrl);
       toast.success("Shareable link copied to clipboard!");
+    } catch {
+      toast.error("Failed to create a shareable link.");
     }
   };
 

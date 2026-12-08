@@ -24,6 +24,7 @@ import {
   previewIntervention as requestPreviewIntervention,
   undoIntervention as requestUndoIntervention,
 } from "@/lib/interventions";
+import { withSessionToken } from "@/lib/api-client";
 
 const MAX_RECONNECT_ATTEMPTS = 3;
 
@@ -118,7 +119,7 @@ export function useSimulationSocket(
     function connect() {
       if (isCancelled) return;
 
-      const ws = new WebSocket(`${WS_BASE}/ws/simulation/${simId}`);
+      const ws = new WebSocket(withSessionToken(`${WS_BASE}/ws/simulation/${simId}`));
       wsRef.current = ws;
 
       ws.onopen = () => {

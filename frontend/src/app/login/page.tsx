@@ -5,11 +5,42 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { Users, Mail, Lock, Eye, EyeOff, ArrowRight, Loader2 } from "lucide-react";
+import { Mail, Lock, Eye, EyeOff, ArrowRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/auth-context";
 
 const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
+
+// Minimal typings for the Google Identity Services token client. The library
+// is loaded at runtime from accounts.google.com, so it has no bundled types.
+interface GoogleTokenResponse {
+  access_token?: string;
+  error?: string;
+}
+
+interface GoogleTokenClient {
+  requestAccessToken: () => void;
+}
+
+interface GoogleOAuth2 {
+  initTokenClient: (config: {
+    client_id: string;
+    scope: string;
+    callback: (response: GoogleTokenResponse) => void | Promise<void>;
+  }) => GoogleTokenClient;
+}
+
+interface GoogleGlobal {
+  accounts?: { oauth2?: GoogleOAuth2 };
+}
+
+function getGoogle(): GoogleGlobal | undefined {
+  return (window as unknown as { google?: GoogleGlobal }).google;
+}
+
+function errorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
 
 export default function LoginPage() {
   return (
@@ -42,7 +73,7 @@ function LoginPageInner() {
     if (user) {
       router.replace(redirectTo);
     }
-  }, [user, router]);
+  }, [user, router, redirectTo]);
 
   // Load Google Identity Services script
   useEffect(() => {
@@ -69,28 +100,28 @@ function LoginPageInner() {
     try {
       await login(email, password);
       router.push(redirectTo);
-    } catch (err: any) {
-      setError(err.message || "Login failed");
+    } catch (err) {
+      setError(errorMessage(err, "Login failed"));
     } finally {
       setIsLoading(false);
     }
   }
 
   // Pre-initialize the Google token client once the script loads
-  const tokenClientRef = useRef<any>(null);
+  const tokenClientRef = useRef<GoogleTokenClient | null>(null);
 
   useEffect(() => {
     if (!GOOGLE_CLIENT_ID) return;
 
     // Wait for the Google script then create the token client
     const initClient = () => {
-      const google = (window as any).google;
+      const google = getGoogle();
       if (!google?.accounts?.oauth2) return;
 
       tokenClientRef.current = google.accounts.oauth2.initTokenClient({
         client_id: GOOGLE_CLIENT_ID,
         scope: "openid email profile",
-        callback: async (tokenResponse: any) => {
+        callback: async (tokenResponse: GoogleTokenResponse) => {
           if (tokenResponse.error) {
             setError("Google login was cancelled or failed.");
             setIsGoogleLoading(false);
@@ -99,10 +130,16 @@ function LoginPageInner() {
 
           try {
             // Send the access token to our backend via auth context
-            await loginWithGoogle(tokenResponse.access_token);
+            const accessToken = tokenResponse.access_token;
+            if (!accessToken) {
+              setError("Google login did not return an access token.");
+              setIsGoogleLoading(false);
+              return;
+            }
+            await loginWithGoogle(accessToken);
             router.push(redirectTo);
-          } catch (err: any) {
-            setError(err.message || "Google login failed");
+          } catch (err) {
+            setError(errorMessage(err, "Google login failed"));
           } finally {
             setIsGoogleLoading(false);
           }
@@ -111,12 +148,12 @@ function LoginPageInner() {
     };
 
     // If script already loaded, init immediately
-    if ((window as any).google?.accounts?.oauth2) {
+    if (getGoogle()?.accounts?.oauth2) {
       initClient();
     } else {
       // Otherwise poll until it's ready
       const interval = setInterval(() => {
-        if ((window as any).google?.accounts?.oauth2) {
+        if (getGoogle()?.accounts?.oauth2) {
           clearInterval(interval);
           initClient();
         }
@@ -128,7 +165,7 @@ function LoginPageInner() {
         clearTimeout(timeout);
       };
     }
-  }, [loginWithGoogle, router]);
+  }, [loginWithGoogle, router, redirectTo]);
 
   function handleGoogleLogin() {
     if (!GOOGLE_CLIENT_ID) {

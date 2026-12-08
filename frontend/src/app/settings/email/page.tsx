@@ -7,7 +7,7 @@ import Image from "next/image";
 import { motion } from "framer-motion";
 import {
   Mail, ArrowLeft, Bell, BellOff, CheckCircle, XCircle,
-  SkipForward, Clock, Loader2, Sun, Moon,
+  SkipForward, Loader2, Sun, Moon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -44,7 +44,7 @@ const STATUS_CONFIG: Record<string, { icon: React.ReactNode; color: string }> = 
 
 export default function EmailSettingsPage() {
   const router = useRouter();
-  const { user, token, isLoading } = useAuth();
+  const { user, isAuthenticated, isLoading } = useAuth();
   const { resolvedTheme, setTheme } = useTheme();
   const [prefs, setPrefs] = useState<EmailPreferences | null>(null);
   const [history, setHistory] = useState<EmailHistoryItem[]>([]);
@@ -56,16 +56,12 @@ export default function EmailSettingsPage() {
   }, [isLoading, user, router]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!isAuthenticated) return;
     async function fetchData() {
       try {
         const [prefsRes, histRes] = await Promise.all([
-          fetch(`${API_BASE}/api/email/preferences`, {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-          fetch(`${API_BASE}/api/email/history`, {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
+          fetch(`${API_BASE}/api/email/preferences`),
+          fetch(`${API_BASE}/api/email/history`),
         ]);
         if (prefsRes.ok) setPrefs(await prefsRes.json());
         if (histRes.ok) {
@@ -79,16 +75,15 @@ export default function EmailSettingsPage() {
       }
     }
     fetchData();
-  }, [token]);
+  }, [isAuthenticated]);
 
   async function toggleSubscription() {
-    if (!token || !prefs) return;
+    if (!isAuthenticated || !prefs) return;
     setToggling(true);
     const endpoint = prefs.email_onboarding_opt_out ? "resubscribe" : "unsubscribe";
     try {
       const res = await fetch(`${API_BASE}/api/email/${endpoint}`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
         setPrefs({

@@ -140,7 +140,7 @@ const sections: LegalSection[] = [
           We implement industry-standard security measures to protect your data:
         </p>
         <ul>
-          <li><strong>Authentication:</strong> JWT-based token authentication with 7-day expiry</li>
+          <li><strong>Authentication:</strong> JWT-based sessions delivered in an HttpOnly cookie with a 7-day expiry, plus CSRF protection on state-changing requests</li>
           <li><strong>Password Security:</strong> All passwords are hashed using bcrypt with automatic salting — we never store plaintext passwords</li>
           <li><strong>Transport Encryption:</strong> All data in transit is encrypted via HTTPS/TLS</li>
           <li><strong>Access Control:</strong> CORS restrictions, rate limiting, and role-based access controls</li>
@@ -199,8 +199,9 @@ const sections: LegalSection[] = [
         <p>TeamDynamics uses minimal cookies and browser storage:</p>
         <ul>
           <li>
-            <strong>Authentication Token:</strong> A JWT token stored in your browser&apos;s local
-            storage to maintain your login session
+            <strong>Session Cookie:</strong> An HttpOnly, non-readable cookie that keeps you signed
+            in. A second, non-sensitive CSRF cookie accompanies it so that form submissions can be
+            verified as same-site. Your token is never stored in local storage.
           </li>
           <li>
             <strong>Theme Preference:</strong> Your dark/light mode preference is stored locally

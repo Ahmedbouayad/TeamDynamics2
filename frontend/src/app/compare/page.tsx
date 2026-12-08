@@ -62,7 +62,7 @@ interface ComparisonSim {
 
 function CompareContent() {
   const router = useRouter();
-  const { token } = useAuth();
+  const { isAuthenticated } = useAuth();
 
   // Selection state
   const [simulations, setSimulations] = useState<SimRecord[]>([]);
@@ -75,17 +75,15 @@ function CompareContent() {
 
   // Fetch completed sims
   useEffect(() => {
-    if (!token) return;
-    fetch(`${API_BASE}/api/auth/me/simulations`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
+    if (!isAuthenticated) return;
+    fetch(`${API_BASE}/api/auth/me/simulations`)
       .then((r) => r.ok ? r.json() : [])
       .then((data: SimRecord[]) => {
         setSimulations(data.filter((s) => s.status === "completed"));
         setLoadingSims(false);
       })
       .catch(() => setLoadingSims(false));
-  }, [token]);
+  }, [isAuthenticated]);
 
   const toggleSelect = (id: string) => {
     setSelected((prev) => {

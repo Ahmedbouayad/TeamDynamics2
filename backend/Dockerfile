@@ -1,27 +1,66 @@
-FROM python:3.11-slim
+# syntax=docker/dockerfile:1.7
+#
+# TeamDynamics backend image.
+#
+# Build context is the repository root:
+#   docker build -f backend/Dockerfile -t teamdynamics-api .
+#
+# Hardening notes:
+#   * Multi-stage build: compilers and libpq headers never reach the runtime image.
+#   * Runs as an unprivileged user (UID/GID 10001); no shell-less surface change
+#     to application code.
+#   * Healthcheck hits /healthz, which never discloses internals.
+
+# ── Stage 1: build the virtualenv ──────────────────────────────────────
+FROM python:3.11-slim AS builder
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_ROOT_USER_ACTION=ignore
+
+WORKDIR /build
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY backend/requirements.txt ./
+
+RUN python -m venv /opt/venv \
+    && /opt/venv/bin/pip install --upgrade pip setuptools wheel \
+    && /opt/venv/bin/pip install -r requirements.txt
+
+# ── Stage 2: runtime ───────────────────────────────────────────────────
+FROM python:3.11-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH" \
+    PORT=8000
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libpq5 curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid app --no-create-home --home-dir /app --shell /usr/sbin/nologin app
 
 WORKDIR /app
 
-# Install system deps needed by some Python packages (e.g., bcrypt, asyncpg)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /opt/venv /opt/venv
 
-# Copy and install dependencies first (Docker layer caching)
-COPY backend/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Application source only. Tests, caches and secrets are excluded by
+# .dockerignore and are not needed at runtime.
+COPY --chown=app:app backend/ /app/
 
-# Copy all backend source code
-COPY backend/ .
+USER 10001:10001
 
-# Railway injects $PORT at runtime, default to 8000 for local
-ENV PORT=8000
-EXPOSE ${PORT}
+EXPOSE 8000
 
-# Production server
-# - Workers configurable via WEB_CONCURRENCY env var (default 1 for Railway hobby tier)
-# - Set WEB_CONCURRENCY=2+ when Redis is provisioned for horizontal scaling
-# - --preload: load app once in master, then fork workers (faster startup, less memory)
-# - shell form so $PORT and $WEB_CONCURRENCY are evaluated at runtime
-CMD sh -c "gunicorn main:app -w ${WEB_CONCURRENCY:-1} -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:${PORT} --timeout 120 --graceful-timeout 30 --preload"
+HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
+    CMD curl -fsS "http://127.0.0.1:${PORT}/healthz" || exit 1
+
+# One worker by default: the simulation engine keeps process-local state and
+# the scheduler must not run twice unless Redis is configured.
+# FORWARDED_ALLOW_IPS keeps rate limiting keyed on the real client address
+# when running behind Nginx. The command itself lives in docker-entrypoint.sh.
+CMD ["sh", "docker-entrypoint.sh"]

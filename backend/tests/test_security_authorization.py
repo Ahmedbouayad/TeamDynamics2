@@ -21,7 +21,6 @@ from starlette.websockets import WebSocketDisconnect
 from models import database as db
 from routers import simulation as simulation_router
 from routers import websocket as websocket_router
-from routers.auth import TokenData
 from services.auth_service import create_access_token
 from services.rate_limiter import limiter
 

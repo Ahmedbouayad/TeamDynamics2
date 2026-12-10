@@ -11,7 +11,13 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from dotenv import load_dotenv
-from jose import JWTError, jwt
+
+# PyJWT is the only JWT implementation we ship. `python-jose` was removed
+# because CVE-2026-85394 is a CRITICAL algorithm-confusion issue with no
+# fixed release, and it dragged in `ecdsa` (CVE-2024-23342) and `pyasn1`
+# (six DoS advisories) as transitive dependencies.
+import jwt
+
 from pydantic import BaseModel
 import bcrypt
 
@@ -113,6 +119,11 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
     individually revoked (logout) rather than relying on expiry alone.
     """
     to_encode = data.copy()
+    # PyJWT >= 2.10 rejects a non-string `sub` claim on decode
+    # (InvalidSubjectError), so normalise it here even though every current
+    # caller already passes the TEXT user id.
+    if to_encode.get("sub") is not None:
+        to_encode["sub"] = str(to_encode["sub"])
     now = datetime.now(timezone.utc)
     expire = now + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
     to_encode.setdefault("jti", secrets.token_urlsafe(16))
@@ -123,7 +134,12 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
 def decode_access_token(token: str) -> TokenData | None:
     """Decode and validate a JWT token. Returns TokenData or None."""
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(
+            token,
+            SECRET_KEY,
+            algorithms=[ALGORITHM],
+            options={"require": ["exp", "sub"]},
+        )
         user_id = payload.get("sub")
         email = payload.get("email")
         role = payload.get("role", "user")
@@ -136,7 +152,7 @@ def decode_access_token(token: str) -> TokenData | None:
             jti=payload.get("jti"),
             exp=payload.get("exp"),
         )
-    except JWTError:
+    except jwt.InvalidTokenError:
         return None
 
 

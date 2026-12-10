@@ -6,7 +6,7 @@ import os
 import uuid
 import secrets
 import logging
-from fastapi import APIRouter, Body, Cookie, HTTPException, Depends, Request, Response
+from fastapi import APIRouter, Body, HTTPException, Depends, Request, Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr, Field
 from typing import Annotated, Optional

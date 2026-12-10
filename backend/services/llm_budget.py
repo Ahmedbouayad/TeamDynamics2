@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import os
 import logging
-from datetime import datetime, timezone, date
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)

@@ -20,7 +20,7 @@ def _classify_agent(agent: AgentFullState) -> tuple[str, str]:
     elif agent.state.morale < 30:
         return "Critical", f"Survived (Critically Low Morale: {agent.state.morale}%)"
     elif agent.state.morale < 50:
-        return "Stressed", f"Survived (Under Pressure)"
+        return "Stressed", "Survived (Under Pressure)"
     elif agent.state.morale >= 70:
         return "Thriving", "Thriving"
     else:
@@ -188,7 +188,8 @@ async def generate_report(sim_state: dict) -> ReportResponse:
     
     def calc_averages(states):
         active = [s for s in states.values() if not s["resigned"]]
-        if not active: return {"morale":0, "stress":0, "output":0}
+        if not active:
+            return {"morale": 0, "stress": 0, "output": 0}
         return {
             "morale": sum(s["morale"] for s in active) // len(active),
             "stress": sum(s["stress"] for s in active) // len(active),

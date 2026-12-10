@@ -301,11 +301,11 @@ async def https_enforcement_middleware(request: Request, call_next):
 async def sentry_user_context_middleware(request: Request, call_next):
     if SENTRY_DSN:
         try:
-            from jose import jwt
+            import jwt as pyjwt
             auth_header = request.headers.get("authorization", "")
             if auth_header.startswith("Bearer "):
                 token = auth_header.split(" ", 1)[1]
-                payload = jwt.decode(
+                payload = pyjwt.decode(
                     token,
                     os.getenv("JWT_SECRET_KEY", ""),
                     algorithms=["HS256"],

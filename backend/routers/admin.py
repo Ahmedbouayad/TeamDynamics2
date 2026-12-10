@@ -6,7 +6,7 @@ All endpoints require admin role authentication.
 from __future__ import annotations
 
 import logging
-from fastapi import APIRouter, HTTPException, Depends, Request
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 
 from routers.auth import require_auth, TokenData

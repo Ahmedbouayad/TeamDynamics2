@@ -173,7 +173,6 @@ def apply_intervention(agent: AgentFullState, intervention_type: InterventionTyp
     """
     personality = agent.personality.model_dump(by_alias=True)
     agreeableness = personality.get("agreeableness", 50)
-    empathy = personality.get("empathy", 50)
 
     # Base effectiveness multiplier: cynical agents (low agreeableness) are less affected
     # Range: 0.5 (very cynical) to 1.3 (very receptive)

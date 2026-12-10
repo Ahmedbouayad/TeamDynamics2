@@ -4,14 +4,13 @@ Simulation CRUD and control routes.
 
 from fastapi import APIRouter, HTTPException, Depends, Request, Response
 from models.schemas import (
-    CreateSimulationRequest, SimulationResponse, SimulationMetrics,
-    InterventionRequest, SimulationStatus, AgentState, GenerateCrisisRequest,
-    Message, StateChanges, SimulationControlRequest,
+    CreateSimulationRequest, InterventionRequest, SimulationStatus, GenerateCrisisRequest,
+    SimulationControlRequest,
 )
 from services.simulation_engine import (
     create_simulation, get_simulation_state, process_intervention, compute_metrics,
     preview_intervention, undo_intervention, control_simulation,
-    get_public_interventions, get_metrics_history,
+    get_metrics_history,
 )
 from services.report_generator import generate_report
 from services.simulation_events import enrich_system_messages
@@ -405,7 +404,6 @@ async def get_replay_data(
     import json as _json
     from models.database import (
         get_simulation, get_agents, get_messages,
-        get_world_state as db_get_world_state,
         get_metrics_history as db_get_metrics_history,
         get_saved_report,
     )

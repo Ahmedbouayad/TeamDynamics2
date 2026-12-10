@@ -45,7 +45,16 @@ ENV NODE_ENV=production \
 
 RUN addgroup --system --gid 10001 nodejs \
     && adduser --system --uid 10001 --ingroup nodejs nextjs \
-    && apk add --no-cache curl
+    && apk add --no-cache curl \
+    && rm -rf /usr/local/lib/node_modules/npm \
+              /usr/local/lib/node_modules/corepack \
+              /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+              /usr/local/bin/yarn /usr/local/bin/yarnpkg /usr/local/bin/pnpm
+
+# The standalone server is started with `node server.js`; npm, npx, corepack
+# and the package managers are never used at runtime. Removing them drops the
+# bundled npm dependency tree (tar, pacote, sigstore, cross-spawn, ip-address)
+# from the shipped image, which is where most of its HIGH findings came from.
 
 WORKDIR /app
 

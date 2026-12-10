@@ -46,7 +46,7 @@ from services.demo_simulation import (
     wait_for_demo_typing_state,
 )
 from services.decision_engine import (
-    get_tracker, get_tracker_with_restore, persist_tracker,
+    get_tracker_with_restore, persist_tracker,
     process_agent_action, determine_outcome,
     build_outcome_message, cleanup_tracker,
 )

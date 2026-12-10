@@ -122,8 +122,7 @@ class DripEngine:
         Fetches users with due emails and sends the next step.
         """
         from models.database import (
-            get_pending_drips, get_user_by_id, get_user_simulations,
-            advance_drip_step, deactivate_drip, log_email,
+            get_pending_drips, get_user_by_id, advance_drip_step, deactivate_drip, log_email,
         )
 
         try:

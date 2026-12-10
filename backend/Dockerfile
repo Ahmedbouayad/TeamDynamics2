@@ -44,9 +44,30 @@ RUN apt-get update \
     && groupadd --gid 10001 app \
     && useradd --uid 10001 --gid app --no-create-home --home-dir /app --shell /usr/sbin/nologin app
 
+# The runtime never installs anything: the virtualenv is the only Python
+# environment on PATH. The interpreter's own pip/setuptools/wheel are dead
+# weight, and Trivy flags pip's vendored copies of setuptools and wheel
+# (CVE-2025-47273, CVE-2026-24049, CVE-2026-23949). Removing the unused
+# tooling from the base layer removes that entire class of finding.
+RUN rm -rf /usr/local/lib/python3.11/site-packages/pip \
+           /usr/local/lib/python3.11/site-packages/pip-*.dist-info \
+           /usr/local/lib/python3.11/site-packages/setuptools \
+           /usr/local/lib/python3.11/site-packages/setuptools-*.dist-info \
+           /usr/local/lib/python3.11/site-packages/wheel \
+           /usr/local/lib/python3.11/site-packages/wheel-*.dist-info \
+           /usr/local/lib/python3.11/site-packages/pkg_resources \
+           /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.11
+
 WORKDIR /app
 
 COPY --from=builder /opt/venv /opt/venv
+
+# pip is only needed to build the environment. Its vendored pkg_resources
+# still advertises setuptools 70.3.0 (CVE-2025-47273) in pip/_vendor/vendor.txt,
+# and the service never installs anything at runtime.
+RUN rm -rf /opt/venv/lib/python3.11/site-packages/pip \
+           /opt/venv/lib/python3.11/site-packages/pip-*.dist-info \
+           /opt/venv/bin/pip /opt/venv/bin/pip3 /opt/venv/bin/pip3.11
 
 # Application source only. Tests, caches and secrets are excluded by
 # .dockerignore and are not needed at runtime.

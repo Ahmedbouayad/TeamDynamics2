@@ -543,7 +543,7 @@ def test_analyze_document_grounds_pdf_table_name_and_role_without_exact_quote(
 
     monkeypatch.setattr(llm_service, "_dispatch_llm_call", fake_dispatch)
 
-    result = asyncio.run(
+    asyncio.run(
         document_service.analyze_document(
             "Team roster\nAvery Chen | Engineering Lead",
             "team.pdf",
@@ -746,9 +746,7 @@ def test_analyze_document_rejects_partial_open_ended_role_in_pdf_column(
     assert result["suggested_agents"] == []
 
 
-def test_analyze_document_accepts_complete_role_before_pdf_persona_column(
-    monkeypatch,
-):
+def test_analyze_document_accepts_head_of_engineering_role(monkeypatch):
     payload = valid_analysis_payload()
     agent = payload["suggested_agents"][0]
     agent["name"] = "Raka Wijaya"

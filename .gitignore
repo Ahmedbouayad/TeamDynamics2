@@ -13,3 +13,9 @@ deploy/certs/*.csr
 deploy/certs/*.srl
 deploy/certs/*.ext
 .deploy-tmp/
+
+# CI artefacts
+junit.xml
+coverage.xml
+htmlcov/
+.pytest_cache/

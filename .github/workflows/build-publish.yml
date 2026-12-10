@@ -61,6 +61,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Require the public origin for a frontend build
+        if: matrix.name == 'frontend'
+        env:
+          ORIGIN: ${{ vars.NEXT_PUBLIC_API_URL }}
+        run: |
+          # A missing variable would inline an empty API URL into the client
+          # bundle and produce a build that looks fine and cannot talk to the
+          # API. Fail here instead.
+          if [[ -z "$ORIGIN" || "$ORIGIN" != https://* ]]; then
+            echo "::error::set the repository variable NEXT_PUBLIC_API_URL to the https origin before building the frontend"
+            exit 1
+          fi
+
       - name: Build and push
         id: build
         uses: docker/build-push-action@v7

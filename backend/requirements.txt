@@ -18,7 +18,7 @@ python-multipart==0.0.34
 # release through 3.5.0 is affected by CVE-2026-85394 (algorithm confusion,
 # CRITICAL) with no fix, and it pinned ecdsa/pyasn1 to vulnerable versions.
 PyJWT==2.14.0
-bcrypt==4.2.1
+bcrypt==5.1.0
 gunicorn==23.0.0
 # redis 6 no longer caps PyJWT below 3, which lets us ship the fixed release.
 redis[hiredis]==6.4.0

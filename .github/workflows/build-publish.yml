@@ -95,7 +95,7 @@ jobs:
           cache-to: type=gha,scope=${{ matrix.image }},mode=max
 
       - name: Scan the published image by digest
-        uses: aquasecurity/trivy-action@0.36.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
           image-ref: ghcr.io/${{ steps.owner.outputs.name }}/${{ matrix.image }}@${{ steps.build.outputs.digest }}
@@ -112,7 +112,7 @@ jobs:
           sarif_file: trivy-${{ matrix.name }}.sarif
           category: trivy-image-${{ matrix.name }}
 
-      - uses: sigstore/cosign-installer@v4
+      - uses: sigstore/cosign-installer@v4.1.4
 
       - name: Sign the image keylessly
         run: |

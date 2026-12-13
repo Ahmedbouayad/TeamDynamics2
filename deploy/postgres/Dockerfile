@@ -35,3 +35,10 @@ RUN chmod 644 /etc/postgresql/pg_hba.conf
 COPY deploy/postgres/init/ /docker-entrypoint-initdb.d/
 RUN sed -i 's/\r$//' /docker-entrypoint-initdb.d/*.sh \
     && chmod 755 /docker-entrypoint-initdb.d/*.sh
+
+# Run as the postgres user: the official entrypoint supports starting
+# directly as this user (verified: initdb + init scripts + ready state),
+# which also clears Trivy DS-0002 in the filesystem scan.
+USER postgres
+
+HEALTHCHECK --interval=10s --timeout=3s --retries=5 CMD pg_isready -U postgres

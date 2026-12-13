@@ -109,8 +109,8 @@ jobs:
           cache: false
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          # TEMPORARY diagnostic: table format prints findings in the log.
-          format: table
+          format: sarif
+          output: trivy-fs.sarif
           exit-code: "1"
 
       # SARIF upload needs security-events: write, which fork PRs do not get.

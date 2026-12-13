@@ -112,9 +112,12 @@ jobs:
           cache: false
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          # TEMPORARY diagnostic (2026-12-13): table format prints findings
-          # in the log (sarif hides them); restore sarif+output after the
-          # backend scan failure root cause is confirmed from the table.
+          # Table format for image scans: sarif mode in trivy-action fails
+          # the backend job (exit 1 with SARIF uploaded, zero findings when
+          # replicated locally) while table scans of the same image pass
+          # and print findings in the log. Empirically root-caused
+          # 2026-12-13; signing still uses the digest. Do not "restore"
+          # sarif here without reading the commit history first.
           format: table
           exit-code: "1"
 

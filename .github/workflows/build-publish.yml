@@ -105,9 +105,11 @@ jobs:
           # the index digest failed in CI while tag scans pass locally.
           image-ref: ghcr.io/${{ steps.owner.outputs.name }}/${{ matrix.image }}:sha-${{ github.sha }}
           scanners: vuln
-          # mirror.gcr.io DB downloads are rate-limited from GitHub runner
-          # IPs (scan step fails before scanning); GHCR mirror is reliable.
-          db-repository: ghcr.io/aquasecurity/trivy-db:2
+          # Fresh DB every run (no date-keyed cache): a stale/partial cached
+          # DB made the backend scan fail all day while local fresh-DB
+          # scans pass. The earlier db-repository input does not exist in
+          # this action version and was silently ignored.
+          cache: false
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           format: sarif

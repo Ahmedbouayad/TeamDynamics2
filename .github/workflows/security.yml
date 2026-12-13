@@ -104,6 +104,9 @@ jobs:
           scan-type: fs
           scan-ref: .
           scanners: vuln,secret,misconfig
+          # GHCR DB mirror: mirror.gcr.io downloads get rate-limited from
+          # GitHub runner IPs and fail the step before scanning.
+          db-repository: ghcr.io/aquasecurity/trivy-db:2
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           format: sarif

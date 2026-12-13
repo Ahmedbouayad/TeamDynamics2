@@ -105,6 +105,9 @@ jobs:
           # the index digest failed in CI while tag scans pass locally.
           image-ref: ghcr.io/${{ steps.owner.outputs.name }}/${{ matrix.image }}:sha-${{ github.sha }}
           scanners: vuln
+          # mirror.gcr.io DB downloads are rate-limited from GitHub runner
+          # IPs (scan step fails before scanning); GHCR mirror is reliable.
+          db-repository: ghcr.io/aquasecurity/trivy-db:2
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           format: sarif

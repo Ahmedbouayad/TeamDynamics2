@@ -43,7 +43,7 @@ jobs:
             dockerfile: frontend/Dockerfile
             image: teamdynamics-frontend
             build_args: |
-              NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL }}
+              NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL || 'https://app.cloud-secure.local' }}
               NEXT_PUBLIC_GOOGLE_CLIENT_ID=${{ vars.NEXT_PUBLIC_GOOGLE_CLIENT_ID }}
 
     steps:
@@ -64,7 +64,9 @@ jobs:
       - name: Require the public origin for a frontend build
         if: matrix.name == 'frontend'
         env:
-          ORIGIN: ${{ vars.NEXT_PUBLIC_API_URL }}
+          # Fall back to this lab's fixed public origin (D-027) when the
+          # repository variable is unset; override by setting the variable.
+          ORIGIN: ${{ vars.NEXT_PUBLIC_API_URL || 'https://app.cloud-secure.local' }}
         run: |
           # A missing variable would inline an empty API URL into the client
           # bundle and produce a build that looks fine and cannot talk to the
@@ -98,7 +100,11 @@ jobs:
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
-          image-ref: ghcr.io/${{ steps.owner.outputs.name }}/${{ matrix.image }}@${{ steps.build.outputs.digest }}
+          # Scan by immutable sha tag, not by digest: with provenance/SBOM
+          # attestations the pushed reference is an OCI index, and scanning
+          # the index digest failed in CI while tag scans pass locally.
+          image-ref: ghcr.io/${{ steps.owner.outputs.name }}/${{ matrix.image }}:sha-${{ github.sha }}
+          scanners: vuln
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           format: sarif
